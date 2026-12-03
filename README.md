@@ -37,26 +37,50 @@ You can adapt the following Vite configuration to bundle your theme assets:
 // themes/your-theme/vite.config.ts
 import { defineConfig } from 'vite'
 import { resolve, basename } from 'path'
+import { mkdirSync, rmSync, unlinkSync, writeFileSync } from 'fs';
+
+const buildDir = resolve(import.meta.dirname, 'assets/build');
+const devServerMarkerPath = resolve(buildDir, 'hot');
 
 // Your JS/TS/CSS entrypoints.
 const input = {
-    main: resolve(__dirname, 'resources/ts/main.ts'),
-    css: resolve(__dirname, 'resources/scss/main.scss'),
+    main: resolve(import.meta.dirname, 'resources/ts/main.ts'),
+    css: resolve(import.meta.dirname, 'resources/scss/main.scss'),
 }
 
 // Auto detect the theme name, works only if one theme is available.
 // const themeName = __dirname.match(/themes\/([^\/]+)/)[1];
 const themeName = 'your-theme'
 
+const devServerMarkerPlugin = () => ({
+    name: 'dev-server-marker',
+
+    configureServer(server) {
+        rmSync(buildDir, { recursive: true, force: true });
+
+        mkdirSync(dirname(devServerMarkerPath), { recursive: true });
+        writeFileSync(devServerMarkerPath, '');
+
+        const removeMarker = () => {
+            rmSync(devServerMarkerPath, { force: true });
+        };
+
+        server.httpServer?.once('close', removeMarker);
+
+        process.once('exit', removeMarker);
+    }
+});
+
 export default defineConfig({
     // Included assets will use this path as the base URL.
     base: `/themes/${themeName}/assets/build/`,
+    plugins: [devServerMarkerPlugin()],
     build: {
         rollupOptions: { input },
         manifest: true,
         emptyOutDir: true,
         // Output assets to /themes/your-theme/assets/build
-        outDir: resolve(__dirname, 'assets/build'),
+        outDir: resolve(import.meta.dirname, 'assets/build'),
     },
     server: {
         hmr: {
@@ -140,7 +164,6 @@ You can use the following `.env` variables to configure how the Vite Dev Server 
 ```env
 # These are the defaults:
 VITE_MANIFEST_FILENAME=manifest.json
-VITE_DEV_ENVS=dev,local
 VITE_HOST=http://localhost:5173
 ```
 

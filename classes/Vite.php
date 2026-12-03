@@ -5,7 +5,6 @@ namespace OFFLINE\Vite\Classes;
 use Cms\Classes\Controller;
 use Cms\Classes\Theme;
 use Cms\Classes\ThemeManager;
-use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\URL;
 use JsonException;
@@ -20,6 +19,8 @@ class Vite
 {
     use Singleton;
 
+    protected const DEV_SERVER_MARKER = 'hot';
+
     protected const EXT_JS = ['js', 'js', 'jsx', 'ts', 'tsx'];
 
     protected const EXT_CSS = ['css', 'styl', 'less', 'sass', 'scss'];
@@ -32,6 +33,8 @@ class Vite
 
     protected string $manifestPath;
 
+    protected string $resolvedManifestPath;
+
     protected string $manifestFilename = 'manifest.json';
 
     protected Collection $manifestCache;
@@ -40,7 +43,7 @@ class Vite
 
     protected bool $initialized = false;
 
-    protected array $devEnvs;
+    protected ?bool $devEnvironment = null;
 
     protected string $viteHost;
 
@@ -54,7 +57,6 @@ class Vite
         $this->theme = ThemeManager::instance()->getActiveTheme();
         $this->manifestPath = Config::get('offline.vite::config.manifest');
         $this->manifestFilename = Config::get('offline.vite::config.manifest_filename');
-        $this->devEnvs = Config::get('offline.vite::config.devEnvs');
         $this->outDir = $this->extractOutDir($this->manifestPath, $this->manifestFilename);
 
         if (!$this->manifestPath) {
@@ -198,41 +200,48 @@ class Vite
             return $this->manifestCache;
         }
 
-        if (!$this->manifestPath) {
-            throw new RuntimeException('[OFFLINE.Vite] Missing manifest path.');
-        }
+        $path = $this->locateManifestPath();
 
-        $hasValidManifest = false;
-
-        for ($i = 0; $i < 2; $i++) {
-            $path = "{$this->theme->getPath()}/{$this->manifestPath}";
-
-            // Try to find the manifest file in the theme directory.
-            if (File::isLocalPath($path, true)) {
-                $hasValidManifest = true;
-                break;
-            }
-
-            // If the theme has a parent theme, try to find the manifest file there.
-            if ($this->theme->hasParentTheme()) {
-                $path = str_replace($this->theme->getPath(), $this->theme->getParentTheme()->getPath(), $path);
-                if (File::isLocalPath($path, true)) {
-                    $hasValidManifest = true;
-                    break;
-                }
-            }
-
-            // Restart the loop again with the new .vite directory added in Vite 5.
-            $this->manifestPath = Str::replaceLast($this->manifestFilename, ".vite/{$this->manifestFilename}", $this->manifestPath);
-        }
-
-        if (!$hasValidManifest) {
+        if (!$path) {
             throw new RuntimeException('[OFFLINE.Vite] Manifest path must be a local path inside your theme directory.');
         }
 
         return $this->manifestCache = collect(
             json_decode(file_get_contents($path), false, 512, JSON_THROW_ON_ERROR)
         );
+    }
+
+    protected function locateManifestPath(): ?string
+    {
+        if (isset($this->resolvedManifestPath)) {
+            return $this->resolvedManifestPath;
+        }
+
+        if (!$this->manifestPath) {
+            return null;
+        }
+
+        $manifestPath = $this->manifestPath;
+
+        for ($i = 0; $i < 2; $i++) {
+            $path = "{$this->theme->getPath()}/{$manifestPath}";
+
+            if (File::isLocalPath($path, true)) {
+                return $this->resolvedManifestPath = $path;
+            }
+
+            if ($this->theme->hasParentTheme()) {
+                $path = str_replace($this->theme->getPath(), $this->theme->getParentTheme()->getPath(), $path);
+                if (File::isLocalPath($path, true)) {
+                    return $this->resolvedManifestPath = $path;
+                }
+            }
+
+            // Restart the loop again with the new .vite directory added in Vite 5.
+            $manifestPath = Str::replaceLast($this->manifestFilename, ".vite/{$this->manifestFilename}", $manifestPath);
+        }
+
+        return null;
     }
 
     /**
@@ -259,7 +268,38 @@ class Vite
 
     protected function isDevEnvironment(): bool
     {
-        return in_array(App::environment(), $this->devEnvs, true);
+        if ($this->devEnvironment !== null) {
+            return $this->devEnvironment;
+        }
+
+        if ($this->locateManifestPath()) {
+            return $this->devEnvironment = false;
+        }
+
+        return $this->devEnvironment = $this->locateDevServerMarkerPath() !== null;
+    }
+
+    /**
+     * Find the hot marker file, written by the `dev-server-marker`
+     */
+    protected function locateDevServerMarkerPath(): ?string
+    {
+        $buildDir = rtrim(Str::replaceLast('.vite', '', Str::replaceLast($this->manifestFilename, '', $this->manifestPath)), '/');
+
+        $path = "{$this->theme->getPath()}/{$buildDir}/" . self::DEV_SERVER_MARKER;
+
+        if (File::isLocalPath($path, true)) {
+            return $path;
+        }
+
+        if ($this->theme->hasParentTheme()) {
+            $path = str_replace($this->theme->getPath(), $this->theme->getParentTheme()->getPath(), $path);
+            if (File::isLocalPath($path, true)) {
+                return $path;
+            }
+        }
+
+        return null;
     }
 
     /**

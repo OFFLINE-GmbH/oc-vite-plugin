@@ -19,3 +19,4 @@
 2.1.1: 'Optimized PHP version compatibility'
 2.1.2: 'October 4 compat'
 2.1.3: 'October 4.3 / Laravel 13 compatibility'
+2.1.4: 'Auto-detect dev server vs build output (no more VITE_DEV_ENVS), via manifest.json and a filesystem `hot` marker file'
